@@ -1,0 +1,746 @@
+)<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>TakaEarn — Watch & Earn</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<!-- ===================================================================
+  FIREBASE SETUP — replace the config below with your own project's
+  values (Firebase Console → Project settings → General → Your apps).
+  This app uses: Authentication (Email/Password) + Cloud Firestore.
+=================================================================== -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+<!-- ===================================================================
+  MONETAG AD SDK — zone 10709966 (nbearning_bot). After this loads, the
+  global function show_10709966() becomes available to trigger a real
+  Rewarded Interstitial ad.
+=================================================================== -->
+<script src='//libtl.com/sdk.js' data-zone='10709966' data-sdk='show_10709966'></script>
+
+<style>
+  :root{
+    --ink:#16302B;
+    --paper:#F2F6F3;
+    --surface:#FFFFFF;
+    --emerald:#1F7A5C;
+    --emerald-dark:#12463A;
+    --emerald-soft:#E4F1EA;
+    --gold:#D4A537;
+    --gold-soft:#FBF1DA;
+    --rose:#C23B6B;
+    --rose-soft:#FBE9F0;
+    --muted:#6B7D77;
+    --border:#DFE8E3;
+    --radius:18px;
+    --shadow:0 1px 2px rgba(22,48,43,.05), 0 8px 24px -12px rgba(22,48,43,.18);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'Manrope',sans-serif;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  h1,h2,h3,.num{ font-family:'Fraunces',serif; letter-spacing:-.01em; }
+  button{ font-family:inherit; }
+  ::selection{ background:var(--gold-soft); }
+
+  /* ---------- layout shell ---------- */
+  #app{ display:none; flex-direction:column; min-height:100vh; max-width:480px; margin:0 auto; background:var(--paper); position:relative; }
+  .screen{ max-width:480px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; }
+
+  /* ---------- auth screen ---------- */
+  .auth-wrap{ padding:48px 24px 32px; flex:1; display:flex; flex-direction:column; }
+  .brand{ display:flex; align-items:center; gap:10px; margin-bottom:40px; }
+  .brand-mark{ width:40px; height:40px; border-radius:12px; background:linear-gradient(155deg,var(--emerald),var(--emerald-dark)); display:flex; align-items:center; justify-content:center; color:var(--gold); font-family:'Fraunces',serif; font-weight:700; font-size:20px; flex-shrink:0; }
+  .brand-name{ font-family:'Fraunces',serif; font-weight:600; font-size:20px; }
+  .auth-title{ font-size:28px; font-weight:600; margin:0 0 6px; }
+  .auth-sub{ color:var(--muted); font-size:14.5px; margin:0 0 28px; line-height:1.5; }
+  .field{ margin-bottom:14px; }
+  .field label{ display:block; font-size:12.5px; font-weight:600; color:var(--muted); margin-bottom:6px; text-transform:uppercase; letter-spacing:.04em; }
+  .field input, .field select{
+    width:100%; padding:13px 14px; border-radius:12px; border:1.5px solid var(--border);
+    background:var(--surface); font-size:15px; font-family:inherit; color:var(--ink);
+  }
+  .field input:focus, .field select:focus{ outline:none; border-color:var(--emerald); }
+  .btn{
+    border:none; border-radius:12px; padding:14px 20px; font-size:15px; font-weight:700;
+    cursor:pointer; width:100%; transition:transform .12s ease, opacity .12s ease;
+  }
+  .btn:active{ transform:scale(.98); }
+  .btn-primary{ background:var(--emerald); color:#fff; }
+  .btn-primary:disabled{ opacity:.5; }
+  .btn-ghost{ background:transparent; color:var(--emerald); border:1.5px solid var(--border); }
+  .switch-row{ text-align:center; margin-top:18px; font-size:14px; color:var(--muted); }
+  .switch-row a{ color:var(--emerald); font-weight:700; text-decoration:none; cursor:pointer; }
+  .auth-error{ background:var(--rose-soft); color:var(--rose); font-size:13.5px; padding:10px 12px; border-radius:10px; margin-bottom:14px; display:none; }
+
+  /* ---------- top bar ---------- */
+  .topbar{ display:flex; align-items:center; justify-content:space-between; padding:18px 20px 14px; }
+  .topbar .brand-name{ font-size:17px; }
+  .balance-pill{
+    display:flex; align-items:center; gap:7px; background:var(--surface); border:1.5px solid var(--border);
+    padding:7px 14px 7px 8px; border-radius:999px; box-shadow:var(--shadow);
+  }
+  .taka-badge{ width:24px; height:24px; border-radius:50%; background:var(--gold); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; font-family:'Fraunces',serif; }
+  .balance-pill .amt{ font-weight:800; font-size:15px; }
+
+  /* ---------- content ---------- */
+  .content{ flex:1; overflow-y:auto; padding:4px 20px 100px; }
+  .panel{ display:none; }
+  .panel.active{ display:block; }
+
+  .hero-card{ background:linear-gradient(155deg,var(--emerald),var(--emerald-dark)); color:#fff; border-radius:20px; padding:26px 22px; margin-bottom:18px; position:relative; overflow:hidden; }
+  .hero-card::after{ content:'৳'; position:absolute; right:-6px; bottom:-28px; font-family:'Fraunces',serif; font-size:150px; font-weight:700; opacity:.10; }
+  .hero-label{ font-size:13px; opacity:.8; margin:0 0 4px; }
+  .hero-amt{ font-size:38px; font-weight:700; margin:0; }
+  .hero-sub{ font-size:12.5px; opacity:.75; margin-top:8px; }
+
+  .stat-row{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:20px; }
+  .stat-card{ background:var(--surface); border-radius:14px; padding:14px 16px; border:1px solid var(--border); }
+  .stat-card .label{ font-size:11.5px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.03em; }
+  .stat-card .val{ font-size:20px; font-weight:700; margin-top:3px; }
+
+  .section-title{ font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:22px 0 10px; }
+
+  .card{ background:var(--surface); border-radius:16px; padding:16px 16px 16px 18px; margin-bottom:12px; border:1px solid var(--border); border-left:4px solid var(--emerald); display:flex; align-items:center; gap:14px; }
+  .card.gold{ border-left-color:var(--gold); }
+  .card.rose{ border-left-color:var(--rose); }
+  .card-icon{ width:44px; height:44px; border-radius:12px; background:var(--emerald-soft); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0; }
+  .card.gold .card-icon{ background:var(--gold-soft); }
+  .card-body{ flex:1; min-width:0; }
+  .card-title{ font-weight:700; font-size:15px; margin:0 0 2px; }
+  .card-desc{ font-size:12.5px; color:var(--muted); line-height:1.4; margin:0; }
+  .card-cta{ background:var(--emerald); color:#fff; border:none; padding:9px 16px; border-radius:10px; font-weight:700; font-size:13px; cursor:pointer; white-space:nowrap; flex-shrink:0; }
+  .card-cta:disabled{ background:var(--border); color:var(--muted); cursor:not-allowed; }
+  .card-cta.disabled-txt{ font-size:11px; }
+
+  .empty{ text-align:center; padding:40px 20px; color:var(--muted); font-size:14px; }
+
+  /* wallet */
+  .method-grid{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:14px; }
+  .method-opt{ border:1.5px solid var(--border); border-radius:12px; padding:10px 6px; text-align:center; font-size:12.5px; font-weight:700; cursor:pointer; background:var(--surface); }
+  .method-opt.sel{ border-color:var(--emerald); background:var(--emerald-soft); color:var(--emerald-dark); }
+  .txn-row{ display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-bottom:1px solid var(--border); }
+  .txn-row:last-child{ border-bottom:none; }
+  .txn-info .t{ font-size:14px; font-weight:600; }
+  .txn-info .d{ font-size:12px; color:var(--muted); margin-top:2px; }
+  .txn-amt{ font-weight:700; font-size:14.5px; }
+  .txn-amt.neg{ color:var(--rose); }
+  .txn-amt.pos{ color:var(--emerald); }
+  .status-chip{ font-size:10.5px; font-weight:800; padding:3px 8px; border-radius:999px; text-transform:uppercase; letter-spacing:.03em; }
+  .status-pending{ background:var(--gold-soft); color:#8a6c1f; }
+  .status-approved{ background:var(--emerald-soft); color:var(--emerald-dark); }
+  .status-rejected{ background:var(--rose-soft); color:var(--rose); }
+
+  /* refer */
+  .refer-box{ background:var(--surface); border:1.5px dashed var(--emerald); border-radius:14px; padding:16px; text-align:center; margin-bottom:16px; }
+  .refer-code{ font-family:'Fraunces',serif; font-size:22px; font-weight:700; letter-spacing:.04em; margin:6px 0 14px; }
+  .refer-row{ display:flex; gap:10px; }
+
+  /* profile */
+  .profile-row{ display:flex; justify-content:space-between; padding:14px 0; border-bottom:1px solid var(--border); font-size:14.5px; }
+  .profile-row .k{ color:var(--muted); }
+  .profile-row .v{ font-weight:600; }
+
+  /* bottom nav */
+  .bottom-nav{
+    position:fixed; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:480px;
+    background:var(--surface); border-top:1px solid var(--border); display:flex;
+    padding:8px 6px calc(8px + env(safe-area-inset-bottom));
+  }
+  .nav-btn{ flex:1; background:none; border:none; display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 2px; cursor:pointer; color:var(--muted); }
+  .nav-btn.active{ color:var(--emerald); }
+  .nav-btn .ic{ font-size:19px; }
+  .nav-btn .lb{ font-size:10px; font-weight:700; }
+
+  /* watch-ad modal */
+  .modal-overlay{ display:none; position:fixed; inset:0; background:rgba(18,32,29,.7); z-index:50; align-items:center; justify-content:center; padding:20px; }
+  .modal-overlay.show{ display:flex; }
+  .modal-box{ background:var(--surface); border-radius:20px; padding:28px 22px; width:100%; max-width:340px; text-align:center; }
+  .timer-ring{ width:88px; height:88px; border-radius:50%; border:6px solid var(--emerald-soft); border-top-color:var(--emerald); margin:0 auto 16px; display:flex; align-items:center; justify-content:center; font-family:'Fraunces',serif; font-size:26px; font-weight:700; animation:spin 1s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  .ad-slot{ background:var(--paper); border-radius:12px; padding:20px; font-size:13px; color:var(--muted); margin-bottom:16px; }
+
+  /* toast */
+  #toast{ position:fixed; left:50%; bottom:90px; transform:translateX(-50%) translateY(20px); background:var(--ink); color:#fff; padding:12px 20px; border-radius:12px; font-size:13.5px; font-weight:600; opacity:0; transition:all .25s ease; z-index:60; pointer-events:none; max-width:90%; text-align:center; }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  .loading-dot{ display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; margin:0 2px; animation:pulse 1.2s infinite ease-in-out; }
+  .loading-dot:nth-child(2){ animation-delay:.15s; } .loading-dot:nth-child(3){ animation-delay:.3s; }
+  @keyframes pulse{ 0%,80%,100%{ opacity:.3; } 40%{ opacity:1; } }
+</style>
+</head>
+<body>
+
+<!-- ================= AUTH SCREEN ================= -->
+<div class="screen" id="authScreen">
+  <div class="auth-wrap">
+    <div class="brand">
+      <div class="brand-mark">৳</div>
+      <div class="brand-name">TakaEarn</div>
+    </div>
+
+    <div id="loginView">
+      <h1 class="auth-title">Welcome back</h1>
+      <p class="auth-sub">Log in to keep earning.</p>
+      <div class="auth-error" id="loginError"></div>
+      <div class="field"><label>Email</label><input type="email" id="loginEmail" placeholder="you@example.com"></div>
+      <div class="field"><label>Password</label><input type="password" id="loginPassword" placeholder="••••••••"></div>
+      <button class="btn btn-primary" id="loginBtn" onclick="doLogin()">Log in</button>
+      <div class="switch-row">New here? <a onclick="showRegister()">Create an account</a></div>
+    </div>
+
+    <div id="registerView" style="display:none;">
+      <h1 class="auth-title">Create account</h1>
+      <p class="auth-sub">Start earning in under a minute.</p>
+      <div class="auth-error" id="registerError"></div>
+      <div class="field"><label>Full name</label><input type="text" id="regName" placeholder="Your name"></div>
+      <div class="field"><label>Email</label><input type="email" id="regEmail" placeholder="you@example.com"></div>
+      <div class="field"><label>Phone</label><input type="tel" id="regPhone" placeholder="01XXXXXXXXX"></div>
+      <div class="field"><label>Password</label><input type="password" id="regPassword" placeholder="At least 6 characters"></div>
+      <div class="field"><label>Referral code (optional)</label><input type="text" id="regReferral" placeholder="e.g. NIROB4F2"></div>
+      <button class="btn btn-primary" id="registerBtn" onclick="doRegister()">Create account</button>
+      <div class="switch-row">Already have an account? <a onclick="showLogin()">Log in</a></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= MAIN APP ================= -->
+<div id="app">
+  <div class="topbar">
+    <div class="brand"><div class="brand-mark" style="width:32px;height:32px;font-size:16px;">৳</div><div class="brand-name">TakaEarn</div></div>
+    <div class="balance-pill"><div class="taka-badge">৳</div><div class="amt" id="topBalance">0</div></div>
+  </div>
+
+  <div class="content">
+
+    <!-- DASHBOARD -->
+    <div class="panel active" id="panel-dashboard">
+      <div class="hero-card">
+        <p class="hero-label">Available balance</p>
+        <p class="hero-amt">৳<span id="heroBalance">0</span></p>
+        <p class="hero-sub" id="heroName">Welcome back</p>
+      </div>
+      <div class="stat-row">
+        <div class="stat-card"><div class="label">Today's earning</div><div class="val" id="statToday">৳0</div></div>
+        <div class="stat-card"><div class="label">Ads watched</div><div class="val" id="statAdsWatched">0</div></div>
+      </div>
+      <div class="section-title">Earn now</div>
+      <div id="dashboardAdsList"><div class="empty">Loading offers…</div></div>
+    </div>
+
+    <!-- EARN -->
+    <div class="panel" id="panel-earn">
+      <h2 style="font-size:20px;margin:8px 0 4px;">Watch & earn</h2>
+      <p style="color:var(--muted);font-size:13.5px;margin:0 0 16px;">Watch a short ad, get credited automatically.</p>
+      <div id="earnAdsList"><div class="empty">Loading offers…</div></div>
+    </div>
+
+    <!-- WALLET -->
+    <div class="panel" id="panel-wallet">
+      <h2 style="font-size:20px;margin:8px 0 4px;">Wallet</h2>
+      <div class="stat-row" style="margin-top:14px;">
+        <div class="stat-card"><div class="label">Available</div><div class="val">৳<span id="walletBalance">0</span></div></div>
+        <div class="stat-card"><div class="label">Total earned</div><div class="val">৳<span id="walletTotal">0</span></div></div>
+      </div>
+
+      <div class="section-title">Request withdrawal</div>
+      <div class="card" style="display:block;border-left:none;">
+        <div class="field"><label>Method</label>
+          <div class="method-grid">
+            <div class="method-opt sel" data-method="bKash" onclick="selectMethod(this)">bKash</div>
+            <div class="method-opt" data-method="Nagad" onclick="selectMethod(this)">Nagad</div>
+            <div class="method-opt" data-method="Rocket" onclick="selectMethod(this)">Rocket</div>
+          </div>
+        </div>
+        <div class="field"><label>Account number</label><input type="tel" id="wdAccount" placeholder="01XXXXXXXXX"></div>
+        <div class="field"><label>Amount (৳)</label><input type="number" id="wdAmount" placeholder="Min. withdrawal ৳100"></div>
+        <button class="btn btn-primary" onclick="submitWithdrawal()">Request withdrawal</button>
+        <p style="font-size:11.5px;color:var(--muted);margin:10px 0 0;line-height:1.5;">Requests are reviewed and paid out manually to your number. This usually takes up to 24–48 hours.</p>
+      </div>
+
+      <div class="section-title">Transaction history</div>
+      <div id="txnList" class="card" style="display:block;border-left:none;padding:4px 16px;"><div class="empty">No activity yet</div></div>
+    </div>
+
+    <!-- REFER -->
+    <div class="panel" id="panel-refer">
+      <h2 style="font-size:20px;margin:8px 0 4px;">Refer & earn</h2>
+      <p style="color:var(--muted);font-size:13.5px;margin:0 0 16px;">Share your code — you both get a bonus when they join.</p>
+      <div class="refer-box">
+        <div style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;">Your referral code</div>
+        <div class="refer-code" id="referCode">—</div>
+        <div class="refer-row">
+          <button class="btn btn-ghost" onclick="copyReferral()">Copy code</button>
+          <button class="btn btn-primary" onclick="shareReferral()">Share</button>
+        </div>
+      </div>
+      <div class="stat-row">
+        <div class="stat-card"><div class="label">Friends joined</div><div class="val" id="referCount">0</div></div>
+        <div class="stat-card"><div class="label">Referral earnings</div><div class="val">৳<span id="referEarnings">0</span></div></div>
+      </div>
+    </div>
+
+    <!-- PROFILE -->
+    <div class="panel" id="panel-profile">
+      <h2 style="font-size:20px;margin:8px 0 16px;">Profile</h2>
+      <div class="card" style="display:block;border-left:none;">
+        <div class="profile-row"><span class="k">Name</span><span class="v" id="profName">—</span></div>
+        <div class="profile-row"><span class="k">Email</span><span class="v" id="profEmail">—</span></div>
+        <div class="profile-row"><span class="k">Phone</span><span class="v" id="profPhone">—</span></div>
+        <div class="profile-row" style="border-bottom:none;"><span class="k">Member since</span><span class="v" id="profJoined">—</span></div>
+      </div>
+      <div class="card gold" id="claimAdminSection" style="display:none;border-left-color:var(--gold);margin-top:14px;">
+        <div style="width:100%;">
+          <p class="card-title" style="margin-bottom:4px;">প্রথমবার সেটআপ</p>
+          <p class="card-desc" style="margin-bottom:12px;">এই অ্যাপের মালিক তুমি হলে, নিচে চেপে নিজেকে Admin বানাও (একবারই কাজ করবে)।</p>
+          <button class="btn btn-primary" onclick="claimOwnerAccess()">Claim Owner Access</button>
+        </div>
+      </div>
+      <button class="btn btn-ghost" style="margin-top:16px;color:var(--rose);border-color:var(--rose-soft);" onclick="doLogout()">Log out</button>
+    </div>
+
+  </div>
+
+  <div class="bottom-nav">
+    <button class="nav-btn active" data-panel="dashboard" onclick="switchTab('dashboard')"><span class="ic">🏠</span><span class="lb">Home</span></button>
+    <button class="nav-btn" data-panel="earn" onclick="switchTab('earn')"><span class="ic">🎬</span><span class="lb">Earn</span></button>
+    <button class="nav-btn" data-panel="refer" onclick="switchTab('refer')"><span class="ic">👥</span><span class="lb">Refer</span></button>
+    <button class="nav-btn" data-panel="wallet" onclick="switchTab('wallet')"><span class="ic">👛</span><span class="lb">Wallet</span></button>
+    <button class="nav-btn" data-panel="profile" onclick="switchTab('profile')"><span class="ic">👤</span><span class="lb">Profile</span></button>
+  </div>
+</div>
+
+<!-- ================= WATCH-AD MODAL (loading state only — Monetag renders its own ad overlay) ================= -->
+<div class="modal-overlay" id="watchModal">
+  <div class="modal-box">
+    <div class="timer-ring" id="timerRing"></div>
+    <h3 style="margin:0 0 6px;font-size:17px;" id="watchAdTitle">বিজ্ঞাপন লোড হচ্ছে…</h3>
+    <p style="font-size:12px;color:var(--muted);margin:0;">একটু অপেক্ষা করো</p>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* =====================================================================
+   FIREBASE CONFIG — paste your project's config object here.
+   Firebase Console → Project settings → General → Your apps → SDK setup
+===================================================================== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAbXvdQrghhgdDtjIaZpHLm6hMQh7cT-mw",
+  authDomain: "earning-bot-f2f4e.firebaseapp.com",
+  projectId: "earning-bot-f2f4e",
+  storageBucket: "earning-bot-f2f4e.firebasestorage.app",
+  messagingSenderId: "307533837665",
+  appId: "1:307533837665:web:c2fd628a7a98369e968120"
+};
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+let currentUser = null;
+let userDoc = null;
+let adsCache = [];
+let claimsCache = [];
+let withdrawalsCache = [];
+let referralBonusesCache = [];
+let selectedWithdrawMethod = "bKash";
+let unsubscribers = [];
+
+/* ---------------- Auth view toggles ---------------- */
+function showRegister(){ document.getElementById('loginView').style.display='none'; document.getElementById('registerView').style.display='block'; }
+function showLogin(){ document.getElementById('registerView').style.display='none'; document.getElementById('loginView').style.display='block'; }
+
+function showToast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'), 2600);
+}
+
+/* ---------------- Register ---------------- */
+async function doRegister(){
+  const name = document.getElementById('regName').value.trim();
+  const email = document.getElementById('regEmail').value.trim();
+  const phone = document.getElementById('regPhone').value.trim();
+  const password = document.getElementById('regPassword').value;
+  const referralInput = document.getElementById('regReferral').value.trim().toUpperCase();
+  const errBox = document.getElementById('registerError');
+  errBox.style.display='none';
+
+  if(!name || !email || !phone || password.length < 6){
+    errBox.textContent = 'Please fill every field. Password needs 6+ characters.';
+    errBox.style.display='block';
+    return;
+  }
+  const btn = document.getElementById('registerBtn');
+  btn.disabled = true; btn.textContent = 'Creating…';
+
+  try{
+    const cred = await auth.createUserWithEmailAndPassword(email, password);
+    const uid = cred.user.uid;
+    const myCode = (name.replace(/[^A-Za-z]/g,'').slice(0,5).toUpperCase() || 'USER') + uid.slice(0,4).toUpperCase();
+
+    // Resolve referrer (optional) — look up which uid owns this referral code
+    let referredBy = null;
+    if(referralInput){
+      const snap = await db.collection('users').where('referralCode','==', referralInput).limit(1).get();
+      if(!snap.empty) referredBy = snap.docs[0].id;
+    }
+
+    await db.collection('users').doc(uid).set({
+      name, email, phone,
+      referralCode: myCode,
+      referredBy: referredBy,
+      suspended: false,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    // One-time referral bonus, keyed by the NEW user's uid so it can only ever be written once
+    if(referredBy){
+      const settingsSnap = await db.collection('config').doc('settings').get();
+      const s = settingsSnap.exists ? settingsSnap.data() : { referrerBonus: 20, newUserBonus: 10 };
+      await db.collection('referralBonuses').doc(uid).set({
+        referrerId: referredBy,
+        newUserId: uid,
+        referrerAmount: s.referrerBonus ?? 20,
+        newUserAmount: s.newUserBonus ?? 10,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+  }catch(e){
+    errBox.textContent = friendlyAuthError(e);
+    errBox.style.display='block';
+  }finally{
+    btn.disabled = false; btn.textContent = 'Create account';
+  }
+}
+
+/* ---------------- Login ---------------- */
+async function doLogin(){
+  const email = document.getElementById('loginEmail').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const errBox = document.getElementById('loginError');
+  errBox.style.display='none';
+  const btn = document.getElementById('loginBtn');
+  btn.disabled = true; btn.textContent = 'Logging in…';
+  try{
+    await auth.signInWithEmailAndPassword(email, password);
+  }catch(e){
+    errBox.textContent = friendlyAuthError(e);
+    errBox.style.display='block';
+  }finally{
+    btn.disabled = false; btn.textContent = 'Log in';
+  }
+}
+
+function doLogout(){
+  unsubscribers.forEach(u=>u());
+  unsubscribers = [];
+  auth.signOut();
+}
+
+function friendlyAuthError(e){
+  const map = {
+    'auth/email-already-in-use':'That email is already registered — try logging in.',
+    'auth/invalid-email':'That email address looks invalid.',
+    'auth/weak-password':'Password should be at least 6 characters.',
+    'auth/user-not-found':'No account found with that email.',
+    'auth/wrong-password':'Incorrect password.',
+    'auth/invalid-credential':'Incorrect email or password.'
+  };
+  return map[e.code] || 'Something went wrong. Please try again.';
+}
+
+/* ---------------- Auth state ---------------- */
+auth.onAuthStateChanged(async (user)=>{
+  if(user){
+    currentUser = user;
+    document.getElementById('authScreen').style.display='none';
+    document.getElementById('app').style.display='flex';
+    await loadUserAndListen();
+  }else{
+    currentUser = null;
+    document.getElementById('app').style.display='none';
+    document.getElementById('authScreen').style.display='block';
+  }
+});
+
+/* ---------------- Data loading ---------------- */
+async function loadUserAndListen(){
+  const uid = currentUser.uid;
+  checkAdminBootstrap();
+
+  const userUnsub = db.collection('users').doc(uid).onSnapshot(doc=>{
+    userDoc = doc.data();
+    if(!userDoc) return;
+    document.getElementById('heroName').textContent = 'Welcome back, ' + userDoc.name.split(' ')[0];
+    document.getElementById('profName').textContent = userDoc.name;
+    document.getElementById('profEmail').textContent = userDoc.email;
+    document.getElementById('profPhone').textContent = userDoc.phone;
+    document.getElementById('referCode').textContent = userDoc.referralCode;
+    if(userDoc.createdAt) document.getElementById('profJoined').textContent = userDoc.createdAt.toDate().toLocaleDateString();
+    if(userDoc.suspended){ showToast('Your account is under review. Contact support.'); }
+  });
+  unsubscribers.push(userUnsub);
+
+  const adsUnsub = db.collection('ads').where('enabled','==',true).onSnapshot(snap=>{
+    adsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    renderAds();
+  });
+  unsubscribers.push(adsUnsub);
+
+  const claimsUnsub = db.collection('claims').where('userId','==',uid).orderBy('timestamp','desc').limit(200).onSnapshot(snap=>{
+    claimsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    recompute();
+  });
+  unsubscribers.push(claimsUnsub);
+
+  const wdUnsub = db.collection('withdrawals').where('userId','==',uid).orderBy('requestedAt','desc').onSnapshot(snap=>{
+    withdrawalsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    recompute();
+  });
+  unsubscribers.push(wdUnsub);
+
+  const refUnsub = db.collection('referralBonuses').where('referrerId','==',uid).onSnapshot(snap=>{
+    referralBonusesCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    recompute();
+  });
+  unsubscribers.push(refUnsub);
+}
+
+/* ---------------- Balance computation (client-side, from audit trail) ---------------- */
+function recompute(){
+  const earnedFromClaims = claimsCache.reduce((s,c)=>s+(c.amount||0),0);
+  const earnedFromReferrals = referralBonusesCache.reduce((s,r)=>s+(r.referrerAmount||0),0);
+  const totalEarned = earnedFromClaims + earnedFromReferrals;
+
+  const reserved = withdrawalsCache
+    .filter(w=>w.status==='pending' || w.status==='approved')
+    .reduce((s,w)=>s+(w.amount||0),0);
+
+  const available = Math.max(0, totalEarned - reserved);
+
+  const startOfDay = new Date(); startOfDay.setHours(0,0,0,0);
+  const todayEarned = claimsCache
+    .filter(c=>c.timestamp && c.timestamp.toDate() >= startOfDay)
+    .reduce((s,c)=>s+(c.amount||0),0);
+
+  document.getElementById('topBalance').textContent = fmt(available);
+  document.getElementById('heroBalance').textContent = fmt(available);
+  document.getElementById('walletBalance').textContent = fmt(available);
+  document.getElementById('walletTotal').textContent = fmt(totalEarned);
+  document.getElementById('statToday').textContent = '৳' + fmt(todayEarned);
+  document.getElementById('statAdsWatched').textContent = claimsCache.filter(c=>c.adId!=='referral_bonus').length;
+  document.getElementById('referCount').textContent = referralBonusesCache.length;
+  document.getElementById('referEarnings').textContent = fmt(earnedFromReferrals);
+
+  renderTxns();
+}
+function fmt(n){ return Math.round(n).toLocaleString('en-US'); }
+
+/* ---------------- Ads / Earn ---------------- */
+function claimsToday(adId){
+  const startOfDay = new Date(); startOfDay.setHours(0,0,0,0);
+  return claimsCache.filter(c=>c.adId===adId && c.timestamp && c.timestamp.toDate() >= startOfDay).length;
+}
+function lastClaimTime(adId){
+  const c = claimsCache.find(c=>c.adId===adId);
+  return c ? c.timestamp.toDate() : null;
+}
+function adStatus(ad){
+  const usedToday = claimsToday(ad.id);
+  if(usedToday >= (ad.dailyLimit||1)) return { ok:false, label:'Daily limit reached' };
+  const last = lastClaimTime(ad.id);
+  if(last){
+    const cooldownMs = (ad.cooldownMinutes||0)*60000;
+    const remain = cooldownMs - (Date.now() - last.getTime());
+    if(remain > 0) return { ok:false, label:'Wait ' + Math.ceil(remain/60000) + 'm' };
+  }
+  return { ok:true, label:'Watch' };
+}
+function renderAds(){
+  const lists = [document.getElementById('dashboardAdsList'), document.getElementById('earnAdsList')];
+  lists.forEach(list=>{
+    if(!adsCache.length){ list.innerHTML = '<div class="empty">No offers available right now — check back soon.</div>'; return; }
+    list.innerHTML = adsCache.map(ad=>{
+      const st = adStatus(ad);
+      return `<div class="card gold">
+        <div class="card-icon">🎬</div>
+        <div class="card-body">
+          <p class="card-title">${escapeHtml(ad.title)}</p>
+          <p class="card-desc">${escapeHtml(ad.description||'')} · ৳${ad.reward} · ${ad.durationSeconds}s</p>
+        </div>
+        <button class="card-cta ${st.ok?'':'disabled-txt'}" ${st.ok?'':'disabled'} onclick="startWatch('${ad.id}')">${st.label}</button>
+      </div>`;
+    }).join('');
+  });
+}
+
+/* Zone 10709966 — the function name Monetag's SDK exposes after loading */
+const MONETAG_SHOW_FN = 'show_10709966';
+
+function startWatch(adId){
+  const ad = adsCache.find(a=>a.id===adId);
+  if(!ad) return;
+  const st = adStatus(ad);
+  if(!st.ok){ showToast(st.label); return; }
+
+  const showAd = window[MONETAG_SHOW_FN];
+  if(typeof showAd !== 'function'){
+    showToast('বিজ্ঞাপন সিস্টেম লোড হয়নি — ইন্টারনেট চেক করে আবার চেষ্টা করো');
+    return;
+  }
+
+  document.getElementById('watchAdTitle').textContent = 'বিজ্ঞাপন লোড হচ্ছে…';
+  document.getElementById('watchModal').classList.add('show');
+
+  showAd()
+    .then((result)=>{
+      document.getElementById('watchModal').classList.remove('show');
+      // Monetag can resolve even when nothing billable was actually shown —
+      // reward_event_type tells us whether this view was real.
+      if(result && result.reward_event_type === 'not_valued'){
+        showToast('এই ভিউ থেকে রিওয়ার্ড পাওয়া যায়নি, আবার চেষ্টা করো');
+        return;
+      }
+      confirmClaim(ad);
+    })
+    .catch(()=>{
+      document.getElementById('watchModal').classList.remove('show');
+      showToast('বিজ্ঞাপন দেখানো যায়নি, একটু পর আবার চেষ্টা করো');
+    });
+}
+
+async function confirmClaim(ad){
+  const uid = currentUser.uid;
+  const cooldownId = uid + '_' + ad.id;
+  try{
+    await db.runTransaction(async (tx)=>{
+      const cooldownRef = db.collection('cooldowns').doc(cooldownId);
+      const cooldownSnap = await tx.get(cooldownRef);
+      const now = firebase.firestore.Timestamp.now();
+
+      if(cooldownSnap.exists){
+        const last = cooldownSnap.data().lastClaimedAt;
+        const cooldownMs = (ad.cooldownMinutes||0)*60000;
+        if(last && (now.toMillis() - last.toMillis()) < cooldownMs){
+          throw new Error('COOLDOWN');
+        }
+      }
+      const claimRef = db.collection('claims').doc();
+      tx.set(claimRef, { userId: uid, adId: ad.id, amount: ad.reward, timestamp: now });
+      tx.set(cooldownRef, { userId: uid, adId: ad.id, lastClaimedAt: now }, { merge:true });
+    });
+    showToast('+৳' + ad.reward + ' credited!');
+  }catch(e){
+    showToast(e.message==='COOLDOWN' ? 'Too soon — try again shortly.' : 'Could not credit reward. Try again.');
+  }
+}
+
+/* ---------------- Withdrawals ---------------- */
+function selectMethod(el){
+  document.querySelectorAll('.method-opt').forEach(m=>m.classList.remove('sel'));
+  el.classList.add('sel');
+  selectedWithdrawMethod = el.dataset.method;
+}
+async function submitWithdrawal(){
+  const account = document.getElementById('wdAccount').value.trim();
+  const amount = parseFloat(document.getElementById('wdAmount').value);
+  const available = parseFloat(document.getElementById('walletBalance').textContent.replace(/,/g,''));
+
+  if(!account || account.length < 11){ showToast('Enter a valid account number'); return; }
+  if(!amount || amount < 100){ showToast('Minimum withdrawal is ৳100'); return; }
+  if(amount > available){ showToast('Amount exceeds your available balance'); return; }
+
+  try{
+    await db.collection('withdrawals').add({
+      userId: currentUser.uid,
+      userName: userDoc?.name || '',
+      method: selectedWithdrawMethod,
+      account, amount,
+      status: 'pending',
+      requestedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    document.getElementById('wdAccount').value='';
+    document.getElementById('wdAmount').value='';
+    showToast('Withdrawal requested — you\'ll be paid within 24–48h');
+  }catch(e){
+    showToast('Could not submit request. Try again.');
+  }
+}
+
+function renderTxns(){
+  const combined = [
+    ...claimsCache.map(c=>({ type:'earn', title: c.adId==='referral_bonus'?'Referral bonus':'Ad reward', amount:c.amount, time:c.timestamp, status:null })),
+    ...withdrawalsCache.map(w=>({ type:'withdraw', title: w.method+' withdrawal', amount:-w.amount, time:w.requestedAt, status:w.status }))
+  ].filter(t=>t.time).sort((a,b)=>b.time.toMillis()-a.time.toMillis()).slice(0,40);
+
+  const el = document.getElementById('txnList');
+  if(!combined.length){ el.innerHTML = '<div class="empty">No activity yet</div>'; return; }
+  el.innerHTML = combined.map(t=>`
+    <div class="txn-row">
+      <div class="txn-info">
+        <div class="t">${t.title}</div>
+        <div class="d">${t.time.toDate().toLocaleDateString()} ${t.status?`· <span class="status-chip status-${t.status}">${t.status}</span>`:''}</div>
+      </div>
+      <div class="txn-amt ${t.amount<0?'neg':'pos'}">${t.amount<0?'-':'+'}৳${Math.abs(t.amount)}</div>
+    </div>`).join('');
+}
+
+/* ---------------- Referral actions ---------------- */
+function copyReferral(){
+  const code = document.getElementById('referCode').textContent;
+  navigator.clipboard?.writeText(code).then(()=>showToast('Code copied!'));
+}
+function shareReferral(){
+  const code = document.getElementById('referCode').textContent;
+  const text = `Join TakaEarn and start earning — use my code ${code} when you sign up!`;
+  if(navigator.share){ navigator.share({ text }); } else { copyReferral(); }
+}
+
+/* ---------------- One-time owner/admin claim (no console work needed) ---------------- */
+async function checkAdminBootstrap(){
+  try{
+    const lockSnap = await db.collection('admins').doc('_bootstrap_lock').get();
+    if(!lockSnap.exists){
+      document.getElementById('claimAdminSection').style.display = 'block';
+    }
+  }catch(e){ /* rules denied read = already locked; leave hidden */ }
+}
+
+async function claimOwnerAccess(){
+  const uid = currentUser.uid;
+  try{
+    const batch = db.batch();
+    batch.set(db.collection('admins').doc(uid), { claimedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    batch.set(db.collection('admins').doc('_bootstrap_lock'), { lockedBy: uid, lockedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    await batch.commit();
+    showToast('তুমি এখন Admin — admin-panel.html-এ একই email/password দিয়ে লগইন করো');
+    document.getElementById('claimAdminSection').style.display = 'none';
+  }catch(e){
+    showToast('হয়নি — সম্ভবত আগেই কেউ claim করে ফেলেছে');
+  }
+}
+
+/* ---------------- Tabs ---------------- */
+function switchTab(name){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.getElementById('panel-'+name).classList.add('active');
+  document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelector(`.nav-btn[data-panel="${name}"]`).classList.add('active');
+}
+
+function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+</script>
+</body>
+</html>
