@@ -1,4 +1,4 @@
-)<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -174,12 +174,20 @@
   #toast{ position:fixed; left:50%; bottom:90px; transform:translateX(-50%) translateY(20px); background:var(--ink); color:#fff; padding:12px 20px; border-radius:12px; font-size:13.5px; font-weight:600; opacity:0; transition:all .25s ease; z-index:60; pointer-events:none; max-width:90%; text-align:center; }
   #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
 
+  /* persistent error banner — unlike the toast this does NOT auto-hide,
+     so a long Firestore error (e.g. a missing-index message with a
+     console link) stays on screen long enough to read and copy on mobile */
+  #errorBanner{ display:none; position:fixed; top:0; left:0; right:0; background:var(--rose); color:#fff; padding:10px 40px 10px 14px; font-size:11.5px; line-height:1.4; z-index:70; word-break:break-all; }
+  #errorBanner .close-err{ position:absolute; top:6px; right:10px; background:none; border:none; color:#fff; font-size:16px; font-weight:700; cursor:pointer; padding:4px 8px; }
+
   .loading-dot{ display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; margin:0 2px; animation:pulse 1.2s infinite ease-in-out; }
   .loading-dot:nth-child(2){ animation-delay:.15s; } .loading-dot:nth-child(3){ animation-delay:.3s; }
   @keyframes pulse{ 0%,80%,100%{ opacity:.3; } 40%{ opacity:1; } }
 </style>
 </head>
 <body>
+
+<div id="errorBanner"><button class="close-err" onclick="document.getElementById('errorBanner').style.display='none'">✕</button><span id="errorBannerText"></span></div>
 
 <!-- ================= AUTH SCREEN ================= -->
 <div class="screen" id="authScreen">
@@ -197,6 +205,7 @@
       <div class="field"><label>Password</label><input type="password" id="loginPassword" placeholder="••••••••"></div>
       <button class="btn btn-primary" id="loginBtn" onclick="doLogin()">Log in</button>
       <div class="switch-row">New here? <a onclick="showRegister()">Create an account</a></div>
+      <div class="switch-row"><a onclick="showForgot()">Forgot password?</a></div>
     </div>
 
     <div id="registerView" style="display:none;">
@@ -211,6 +220,15 @@
       <button class="btn btn-primary" id="registerBtn" onclick="doRegister()">Create account</button>
       <div class="switch-row">Already have an account? <a onclick="showLogin()">Log in</a></div>
     </div>
+
+    <div id="forgotView" style="display:none;">
+      <h1 class="auth-title">Reset password</h1>
+      <p class="auth-sub">Enter your email — we'll send a free reset link (no SMS, no cost).</p>
+      <div class="auth-error" id="forgotError"></div>
+      <div class="field"><label>Email</label><input type="email" id="forgotEmail" placeholder="you@example.com"></div>
+      <button class="btn btn-primary" id="forgotBtn" onclick="doForgotPassword()">Send reset link</button>
+      <div class="switch-row"><a onclick="showLogin()">Back to log in</a></div>
+    </div>
   </div>
 </div>
 
@@ -218,7 +236,12 @@
 <div id="app">
   <div class="topbar">
     <div class="brand"><div class="brand-mark" style="width:32px;height:32px;font-size:16px;">৳</div><div class="brand-name">TakaEarn</div></div>
-    <div class="balance-pill"><div class="taka-badge">৳</div><div class="amt" id="topBalance">0</div></div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button id="bellBtn" onclick="openNotifications()" style="position:relative;background:var(--surface);border:1.5px solid var(--border);width:38px;height:38px;border-radius:50%;font-size:16px;cursor:pointer;">
+        🔔<span id="bellBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:var(--rose);color:#fff;font-size:10px;font-weight:800;min-width:16px;height:16px;border-radius:999px;align-items:center;justify-content:center;padding:0 3px;"></span>
+      </button>
+      <div class="balance-pill"><div class="taka-badge">৳</div><div class="amt" id="topBalance">0</div></div>
+    </div>
   </div>
 
   <div class="content">
@@ -243,6 +266,9 @@
       <h2 style="font-size:20px;margin:8px 0 4px;">Watch & earn</h2>
       <p style="color:var(--muted);font-size:13.5px;margin:0 0 16px;">Watch a short ad, get credited automatically.</p>
       <div id="earnAdsList"><div class="empty">Loading offers…</div></div>
+
+      <div class="section-title">Your earning history</div>
+      <div id="earnHistoryList" class="card" style="display:block;border-left:none;padding:4px 16px;"><div class="empty">Loading…</div></div>
     </div>
 
     <!-- WALLET -->
@@ -264,7 +290,7 @@
         </div>
         <div class="field"><label>Account number</label><input type="tel" id="wdAccount" placeholder="01XXXXXXXXX"></div>
         <div class="field"><label>Amount (৳)</label><input type="number" id="wdAmount" placeholder="Min. withdrawal ৳100"></div>
-        <button class="btn btn-primary" onclick="submitWithdrawal()">Request withdrawal</button>
+        <button class="btn btn-primary" id="wdSubmitBtn" onclick="submitWithdrawal()">Request withdrawal</button>
         <p style="font-size:11.5px;color:var(--muted);margin:10px 0 0;line-height:1.5;">Requests are reviewed and paid out manually to your number. This usually takes up to 24–48 hours.</p>
       </div>
 
@@ -320,12 +346,24 @@
   </div>
 </div>
 
-<!-- ================= WATCH-AD MODAL (loading state only — Monetag renders its own ad overlay) ================= -->
+<!-- ================= WATCH-AD MODAL (spinner = Monetag loading; countdown+Claim = external link ads) ================= -->
 <div class="modal-overlay" id="watchModal">
   <div class="modal-box">
     <div class="timer-ring" id="timerRing"></div>
+    <div id="linkCountdownNum" style="display:none;font-family:'Fraunces',serif;font-size:44px;font-weight:700;color:var(--emerald-dark);margin:0 auto 14px;">15</div>
     <h3 style="margin:0 0 6px;font-size:17px;" id="watchAdTitle">বিজ্ঞাপন লোড হচ্ছে…</h3>
-    <p style="font-size:12px;color:var(--muted);margin:0;">একটু অপেক্ষা করো</p>
+    <p style="font-size:12px;color:var(--muted);margin:0;" id="watchAdSub">একটু অপেক্ষা করো</p>
+    <button class="btn btn-primary" id="linkClaimBtn" style="display:none;margin-top:16px;" disabled onclick="finishLinkWatch()">অপেক্ষা করো…</button>
+    <div class="switch-row" id="linkCancelRow" style="display:none;margin-top:10px;"><a onclick="cancelLinkWatch()">Cancel</a></div>
+  </div>
+</div>
+
+<!-- ================= NOTIFICATIONS MODAL ================= -->
+<div class="modal-overlay" id="notifModal">
+  <div class="modal-box" style="text-align:left;max-height:70vh;overflow-y:auto;">
+    <h3 style="margin:0 0 14px;font-size:17px;">Notifications</h3>
+    <div id="notifList"><div class="empty">Loading…</div></div>
+    <button class="btn btn-ghost" style="margin-top:16px;" onclick="closeNotifications()">Close</button>
   </div>
 </div>
 
@@ -354,12 +392,10 @@ let adsCache = [];
 let claimsCache = [];
 let withdrawalsCache = [];
 let referralBonusesCache = [];
+let referralBonusesAsNewUserCache = [];
+let notificationsCache = [];
 let selectedWithdrawMethod = "bKash";
 let unsubscribers = [];
-
-/* ---------------- Auth view toggles ---------------- */
-function showRegister(){ document.getElementById('loginView').style.display='none'; document.getElementById('registerView').style.display='block'; }
-function showLogin(){ document.getElementById('registerView').style.display='none'; document.getElementById('loginView').style.display='block'; }
 
 function showToast(msg){
   const t = document.getElementById('toast');
@@ -367,42 +403,144 @@ function showToast(msg){
   setTimeout(()=>t.classList.remove('show'), 2600);
 }
 
-/* ---------------- Register ---------------- */
+/* Persistent error banner — used for Firestore listener errors (permission
+   denied, missing index, offline, etc). Unlike showToast() this stays on
+   screen until dismissed, so the full message (including any Firebase
+   "create index" link) can be read and copied on a phone. */
+function showError(context, err){
+  console.error(context, err);
+  const banner = document.getElementById('errorBanner');
+  const text = document.getElementById('errorBannerText');
+  const rawMsg = (err && err.message) ? err.message : String(err);
+  // A "requires an index" message is an expected, one-time Firebase setup
+  // step (tap the link, tap Create Index), not a code bug — worth saying
+  // plainly so it doesn't look like something is broken.
+  text.textContent = rawMsg.indexOf('requires an index') !== -1
+    ? '[' + context + '] একবারের সেটআপ লাগবে — নিচের লিংকে ট্যাপ করে Create Index চাপো: ' + rawMsg
+    : '[' + context + '] ' + rawMsg;
+  banner.style.display = 'block';
+}
+
+/* ---------------- Auth view toggles ---------------- */
+function hideAllAuthViews(){
+  document.getElementById('loginView').style.display='none';
+  document.getElementById('registerView').style.display='none';
+  document.getElementById('forgotView').style.display='none';
+}
+function showRegister(){ hideAllAuthViews(); document.getElementById('registerView').style.display='block'; }
+function showLogin(){ hideAllAuthViews(); document.getElementById('loginView').style.display='block'; }
+function showForgot(){ hideAllAuthViews(); document.getElementById('forgotView').style.display='block'; document.getElementById('forgotError').style.display='none'; }
+
+async function doForgotPassword(){
+  const email = document.getElementById('forgotEmail').value.trim();
+  const errBox = document.getElementById('forgotError');
+  errBox.style.display='none';
+  if(!email){ errBox.textContent='Enter your email.'; errBox.style.display='block'; return; }
+  const btn = document.getElementById('forgotBtn');
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try{
+    // Firebase's built-in password reset — email only, free on every plan,
+    // nothing to configure or pay for.
+    await auth.sendPasswordResetEmail(email);
+    showToast('Reset link sent — check your email (and spam folder).');
+    showLogin();
+  }catch(e){
+    errBox.textContent = friendlyAuthError(e);
+    errBox.style.display='block';
+  }finally{
+    btn.disabled = false; btn.textContent = 'Send reset link';
+  }
+}
+
+// Accepts local "01XXXXXXXXX" or a number already including the country
+// code, and normalizes it so the same number always looks identical in
+// Firestore (e.g. "01712345678" and "+8801712345678" would otherwise count
+// as two different numbers for the uniqueness check below). Falls back to
+// the raw text if it doesn't look like a BD mobile number, so formatting
+// quirks never hard-block someone from signing up.
+function normalizeBdPhone(raw){
+  const digits = (raw||'').replace(/[^\d]/g, '');
+  if(digits.length === 11 && digits.startsWith('0')) return '+880' + digits.slice(1);
+  if(digits.length === 13 && digits.startsWith('880')) return '+' + digits;
+  if(digits.length === 10) return '+880' + digits;
+  return null;
+}
+
+/* ---------------- Register ----------------
+   No SMS/OTP — that requires Firebase's paid Blaze plan and per-message
+   cost, which isn't an option here. What this keeps for free: the phone
+   number typed at signup can only ever be used for ONE account, enforced
+   by phoneRegistry/{phone} being a create-only document (same one-time
+   pattern as the admin bootstrap lock — see firestore.rules). It doesn't
+   prove the number is real, only that it hasn't been used before — a much
+   weaker guarantee than OTP, but a genuinely free one. If fake-account
+   farming keeps happening in practice, the admin panel is where to add
+   manual detection (e.g. flagging users sharing an unverified number
+   pattern) — cheaper to review by hand at this scale than to pay per SMS. */
 async function doRegister(){
   const name = document.getElementById('regName').value.trim();
   const email = document.getElementById('regEmail').value.trim();
-  const phone = document.getElementById('regPhone').value.trim();
+  const phoneRaw = document.getElementById('regPhone').value.trim();
   const password = document.getElementById('regPassword').value;
   const referralInput = document.getElementById('regReferral').value.trim().toUpperCase();
   const errBox = document.getElementById('registerError');
   errBox.style.display='none';
 
-  if(!name || !email || !phone || password.length < 6){
+  if(!name || !email || !phoneRaw || password.length < 6){
     errBox.textContent = 'Please fill every field. Password needs 6+ characters.';
     errBox.style.display='block';
     return;
   }
+  const phone = normalizeBdPhone(phoneRaw) || phoneRaw;
+
   const btn = document.getElementById('registerBtn');
   btn.disabled = true; btn.textContent = 'Creating…';
 
   try{
     const cred = await auth.createUserWithEmailAndPassword(email, password);
     const uid = cred.user.uid;
-    const myCode = (name.replace(/[^A-Za-z]/g,'').slice(0,5).toUpperCase() || 'USER') + uid.slice(0,4).toUpperCase();
+    /* Referral code no longer depends on the name — the old version stripped
+       everything except A-Z/a-z, so Bengali names (most of our users) always
+       collapsed to the literal prefix "USER", making collisions between
+       users far more likely than intended. Using more of the random uid
+       instead keeps codes short, unique enough for this app's scale, and
+       works the same regardless of what script the name is written in. */
+    const myCode = 'TE' + uid.slice(0,6).toUpperCase();
 
-    // Resolve referrer (optional) — look up which uid owns this referral code
+    // Resolve referrer (optional) — look up which uid owns this referral
+    // code via a direct doc lookup, NOT a `where('referralCode',...)` query
+    // against `users`. That query would be rejected by Firestore before it
+    // even runs: the users read rule only allows reading YOUR OWN doc (or
+    // admin), and Firestore requires a rule to provably cover every
+    // possible match for a filtered query — since referralCode could
+    // belong to any other user, it can't prove that, so it denies the
+    // whole query. referralCodes/{code} sidesteps this by being a plain
+    // code→uid lookup table anyone signed in can read directly by ID.
     let referredBy = null;
     if(referralInput){
-      const snap = await db.collection('users').where('referralCode','==', referralInput).limit(1).get();
-      if(!snap.empty) referredBy = snap.docs[0].id;
+      const codeDoc = await db.collection('referralCodes').doc(referralInput).get();
+      if(codeDoc.exists) referredBy = codeDoc.data().uid;
     }
 
-    await db.collection('users').doc(uid).set({
-      name, email, phone,
-      referralCode: myCode,
-      referredBy: referredBy,
-      suspended: false,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    // users doc + phoneRegistry lock + this account's own referralCodes
+    // entry are written together in one transaction: phoneRegistry/{phone}
+    // can only ever be CREATED once, so even two signups racing with the
+    // exact same typed number can't both succeed.
+    await db.runTransaction(async (tx)=>{
+      const phoneLockRef = db.collection('phoneRegistry').doc(phone);
+      const phoneLockSnap = await tx.get(phoneLockRef);
+      if(phoneLockSnap.exists){
+        throw new Error('PHONE_TAKEN');
+      }
+      tx.set(db.collection('users').doc(uid), {
+        name, email, phone,
+        referralCode: myCode,
+        referredBy: referredBy,
+        suspended: false,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      tx.set(phoneLockRef, { uid, claimedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      tx.set(db.collection('referralCodes').doc(myCode), { uid });
     });
 
     // One-time referral bonus, keyed by the NEW user's uid so it can only ever be written once
@@ -418,7 +556,14 @@ async function doRegister(){
       });
     }
   }catch(e){
-    errBox.textContent = friendlyAuthError(e);
+    // If the auth account got created but the Firestore writes failed
+    // (e.g. PHONE_TAKEN), don't leave a profile-less orphan account behind.
+    if(auth.currentUser && auth.currentUser.email === email){
+      try{ await auth.currentUser.delete(); }catch(_ignored){}
+    }
+    errBox.textContent = e.message === 'PHONE_TAKEN'
+      ? 'This phone number is already registered. Try logging in instead.'
+      : friendlyAuthError(e);
     errBox.style.display='block';
   }finally{
     btn.disabled = false; btn.textContent = 'Create account';
@@ -456,7 +601,8 @@ function friendlyAuthError(e){
     'auth/weak-password':'Password should be at least 6 characters.',
     'auth/user-not-found':'No account found with that email.',
     'auth/wrong-password':'Incorrect password.',
-    'auth/invalid-credential':'Incorrect email or password.'
+    'auth/invalid-credential':'Incorrect email or password.',
+    'auth/too-many-requests':'Too many attempts — wait a bit and try again.'
   };
   return map[e.code] || 'Something went wrong. Please try again.';
 }
@@ -490,39 +636,98 @@ async function loadUserAndListen(){
     document.getElementById('referCode').textContent = userDoc.referralCode;
     if(userDoc.createdAt) document.getElementById('profJoined').textContent = userDoc.createdAt.toDate().toLocaleDateString();
     if(userDoc.suspended){ showToast('Your account is under review. Contact support.'); }
-  });
+  }, (err)=>showError('users', err));
   unsubscribers.push(userUnsub);
 
   const adsUnsub = db.collection('ads').where('enabled','==',true).onSnapshot(snap=>{
     adsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
     renderAds();
-  });
+  }, (err)=>showError('ads', err));
   unsubscribers.push(adsUnsub);
 
-  const claimsUnsub = db.collection('claims').where('userId','==',uid).orderBy('timestamp','desc').limit(200).onSnapshot(snap=>{
-    claimsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+  // orderBy() removed from both queries below on purpose — combined with
+  // where('userId',...) it needs a composite index, which is exactly the
+  // setup step that's been causing trouble. A plain where() alone needs no
+  // index at all (Firestore indexes single fields automatically), so
+  // sorting/limiting here in JS instead means these just work with zero
+  // Firebase Console setup, and stay correct even if an index is deleted.
+  const claimsUnsub = db.collection('claims').where('userId','==',uid).onSnapshot(snap=>{
+    claimsCache = snap.docs
+      .map(d=>({id:d.id, ...d.data()}))
+      .sort((a,b)=>(b.timestamp?.toMillis()||0)-(a.timestamp?.toMillis()||0))
+      .slice(0, 200);
+    claimsLoaded = true;
     recompute();
-  });
+  }, (err)=>showError('claims', err));
   unsubscribers.push(claimsUnsub);
 
-  const wdUnsub = db.collection('withdrawals').where('userId','==',uid).orderBy('requestedAt','desc').onSnapshot(snap=>{
-    withdrawalsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+  const wdUnsub = db.collection('withdrawals').where('userId','==',uid).onSnapshot(snap=>{
+    withdrawalsCache = snap.docs
+      .map(d=>({id:d.id, ...d.data()}))
+      .sort((a,b)=>(b.requestedAt?.toMillis()||0)-(a.requestedAt?.toMillis()||0));
+    withdrawalsLoaded = true;
     recompute();
-  });
+  }, (err)=>showError('withdrawals', err));
   unsubscribers.push(wdUnsub);
 
+  // referralBonuses is queried from BOTH sides: as the referrer (money
+  // earned by getting someone else to join) and as the new user (the
+  // one-time bonus for having joined via someone's code). Only the
+  // referrer side was ever queried before, so a user's own signup bonus
+  // existed in Firestore but was never actually counted in their balance.
   const refUnsub = db.collection('referralBonuses').where('referrerId','==',uid).onSnapshot(snap=>{
     referralBonusesCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    referrerBonusesLoaded = true;
     recompute();
-  });
+  }, (err)=>showError('referralBonuses', err));
   unsubscribers.push(refUnsub);
+
+  const refAsNewUserUnsub = db.collection('referralBonuses').where('newUserId','==',uid).onSnapshot(snap=>{
+    referralBonusesAsNewUserCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    newUserBonusLoaded = true;
+    recompute();
+  }, (err)=>showError('referralBonuses', err));
+  unsubscribers.push(refAsNewUserUnsub);
+
+  const notifUnsub = db.collection('notifications').where('audience','==','all_users').orderBy('createdAt','desc').limit(30).onSnapshot(snap=>{
+    notificationsCache = snap.docs.map(d=>({id:d.id, ...d.data()}));
+    updateBellBadge();
+  }, (err)=>showError('notifications', err));
+  unsubscribers.push(notifUnsub);
 }
 
-/* ---------------- Balance computation (client-side, from audit trail) ---------------- */
+/* ---------------- Balance computation (client-side, from audit trail) ----------------
+   claimsLoaded / withdrawalsLoaded / referrerBonusesLoaded / newUserBonusLoaded track
+   whether each listener has delivered its first real snapshot. Until all four have
+   (e.g. a listener is stuck behind a missing Firestore index), balance fields show
+   "…" instead of a real number — showing ৳0 while data is still loading looked
+   exactly like money not being credited, when the actual claim/bonus was sitting in
+   Firestore the whole time. */
+let claimsLoaded = false, withdrawalsLoaded = false, referrerBonusesLoaded = false, newUserBonusLoaded = false;
+
 function recompute(){
+  // "Friends joined" / "Referral earnings" only depend on referralBonusesCache
+  // (the referrer-side listener) — nothing to do with claims or withdrawals.
+  // Showing these as soon as THEY load (instead of waiting on everything)
+  // means a referral can be confirmed as working even while claims is still
+  // stuck behind its own separate index issue.
+  if(referrerBonusesLoaded){
+    const earnedAsReferrer = referralBonusesCache.reduce((s,r)=>s+(r.referrerAmount||0),0);
+    document.getElementById('referCount').textContent = referralBonusesCache.length;
+    document.getElementById('referEarnings').textContent = fmt(earnedAsReferrer);
+  }
+
+  renderEarnHistory();
+
+  if(!claimsLoaded || !withdrawalsLoaded || !referrerBonusesLoaded || !newUserBonusLoaded){
+    ['topBalance','heroBalance','walletBalance','walletTotal'].forEach(id=>{ document.getElementById(id).textContent = '…'; });
+    return;
+  }
+
   const earnedFromClaims = claimsCache.reduce((s,c)=>s+(c.amount||0),0);
-  const earnedFromReferrals = referralBonusesCache.reduce((s,r)=>s+(r.referrerAmount||0),0);
-  const totalEarned = earnedFromClaims + earnedFromReferrals;
+  const earnedAsReferrer = referralBonusesCache.reduce((s,r)=>s+(r.referrerAmount||0),0);
+  const earnedAsNewUser = referralBonusesAsNewUserCache.reduce((s,r)=>s+(r.newUserAmount||0),0);
+  const totalEarned = earnedFromClaims + earnedAsReferrer + earnedAsNewUser;
 
   const reserved = withdrawalsCache
     .filter(w=>w.status==='pending' || w.status==='approved')
@@ -541,8 +746,6 @@ function recompute(){
   document.getElementById('walletTotal').textContent = fmt(totalEarned);
   document.getElementById('statToday').textContent = '৳' + fmt(todayEarned);
   document.getElementById('statAdsWatched').textContent = claimsCache.filter(c=>c.adId!=='referral_bonus').length;
-  document.getElementById('referCount').textContent = referralBonusesCache.length;
-  document.getElementById('referEarnings').textContent = fmt(earnedFromReferrals);
 
   renderTxns();
 }
@@ -584,16 +787,55 @@ function renderAds(){
       </div>`;
     }).join('');
   });
+  renderEarnHistory(); // ad titles here depend on adsCache too, so refresh on ad changes as well
+}
+
+/* Which specific ad was watched, and for how much — separate from the
+   Wallet tab's combined transaction list, which only ever said generic
+   "Ad reward" and mixed in withdrawals. Falls back to a generic label if
+   the ad was since deleted, since its title wouldn't be in adsCache anymore. */
+function renderEarnHistory(){
+  const el = document.getElementById('earnHistoryList');
+  if(!el) return;
+  if(!claimsLoaded){ el.innerHTML = '<div class="empty">Loading…</div>'; return; }
+  const adClaims = claimsCache.filter(c => c.adId !== 'admin_bonus').slice(0, 50);
+  if(!adClaims.length){ el.innerHTML = '<div class="empty">এখনো কোনো ad দেখে টাকা claim করোনি</div>'; return; }
+  el.innerHTML = adClaims.map(c => {
+    const ad = adsCache.find(a => a.id === c.adId);
+    const title = ad ? ad.title : 'Ad reward';
+    const time = c.timestamp ? c.timestamp.toDate().toLocaleString() : '';
+    return `<div class="txn-row">
+      <div class="txn-info">
+        <div class="t">${escapeHtml(title)}</div>
+        <div class="d">${time}</div>
+      </div>
+      <div class="txn-amt pos">+৳${c.amount}</div>
+    </div>`;
+  }).join('');
 }
 
 /* Zone 10709966 — the function name Monetag's SDK exposes after loading */
 const MONETAG_SHOW_FN = 'show_10709966';
 
+/* Reward crediting below still trusts this SDK promise the instant it
+   resolves, so the user's balance updates immediately — but it's now
+   backed by a safety net: each attempt gets its own `ymid`, which becomes
+   the claims document's ID (see confirmClaim). Monetag's server-to-server
+   postback (once configured in the dashboard — see postback-receiver.gs)
+   reports back independently, by ymid, whether that specific view was
+   actually real/billable. If it wasn't, the claim gets flagged for review
+   instead of silently trusted forever — see postback-receiver.gs for the
+   receiving side of this. */
 function startWatch(adId){
   const ad = adsCache.find(a=>a.id===adId);
   if(!ad) return;
   const st = adStatus(ad);
   if(!st.ok){ showToast(st.label); return; }
+
+  if(ad.type === 'link'){
+    startLinkWatch(ad);
+    return;
+  }
 
   const showAd = window[MONETAG_SHOW_FN];
   if(typeof showAd !== 'function'){
@@ -604,7 +846,12 @@ function startWatch(adId){
   document.getElementById('watchAdTitle').textContent = 'বিজ্ঞাপন লোড হচ্ছে…';
   document.getElementById('watchModal').classList.add('show');
 
-  showAd()
+  // ymid also becomes the claims document's own ID (see confirmClaim), so
+  // the Monetag postback receiver can later look up this exact attempt by
+  // ID and flag it if Monetag reports it wasn't a real, billable view.
+  const ymid = currentUser.uid + '_' + ad.id + '_' + Date.now();
+
+  showAd({ ymid })
     .then((result)=>{
       document.getElementById('watchModal').classList.remove('show');
       // Monetag can resolve even when nothing billable was actually shown —
@@ -613,7 +860,7 @@ function startWatch(adId){
         showToast('এই ভিউ থেকে রিওয়ার্ড পাওয়া যায়নি, আবার চেষ্টা করো');
         return;
       }
-      confirmClaim(ad);
+      confirmClaim(ad, ymid);
     })
     .catch(()=>{
       document.getElementById('watchModal').classList.remove('show');
@@ -621,7 +868,76 @@ function startWatch(adId){
     });
 }
 
-async function confirmClaim(ad){
+/* ---------------- Link-type ads (admin-provided URL instead of Monetag) ----------------
+   Opens ad.link in a new tab and runs a plain countdown for ad.durationSeconds
+   in this tab; Claim only becomes tappable once it hits zero. There's no way
+   to verify what happens in the other tab — same trust level Monetag's own
+   client-side callback already had, just without Monetag's own SDK-side
+   fraud filtering, so this is a place worth keeping an eye on via the Users
+   tab (suspend/adjust) if a particular link/user looks abused. */
+let linkWatchTimer = null;
+let linkWatchAd = null;
+let linkWatchYmid = null;
+
+function startLinkWatch(ad){
+  const opened = window.open(ad.link, '_blank');
+  if(!opened){
+    showToast('লিংক খোলা যায়নি — popup blocker বন্ধ করে আবার চেষ্টা করো');
+    return;
+  }
+
+  linkWatchAd = ad;
+  linkWatchYmid = currentUser.uid + '_' + ad.id + '_' + Date.now();
+
+  document.getElementById('timerRing').style.display = 'none';
+  document.getElementById('linkCountdownNum').style.display = 'block';
+  document.getElementById('watchAdTitle').textContent = 'লিংকে গিয়ে একটু সময় থাকো';
+  document.getElementById('watchAdSub').textContent = 'সময় শেষ হলে Claim বাটন চালু হবে';
+  const claimBtn = document.getElementById('linkClaimBtn');
+  claimBtn.style.display = 'block';
+  claimBtn.disabled = true;
+  claimBtn.textContent = 'অপেক্ষা করো…';
+  document.getElementById('linkCancelRow').style.display = 'block';
+  document.getElementById('watchModal').classList.add('show');
+
+  let remaining = ad.durationSeconds || 15;
+  document.getElementById('linkCountdownNum').textContent = remaining;
+  clearInterval(linkWatchTimer);
+  linkWatchTimer = setInterval(()=>{
+    remaining -= 1;
+    document.getElementById('linkCountdownNum').textContent = Math.max(remaining, 0);
+    if(remaining <= 0){
+      clearInterval(linkWatchTimer);
+      claimBtn.disabled = false;
+      claimBtn.textContent = 'Claim reward';
+    }
+  }, 1000);
+}
+
+function resetWatchModalVisuals(){
+  document.getElementById('timerRing').style.display = '';
+  document.getElementById('linkCountdownNum').style.display = 'none';
+  document.getElementById('linkClaimBtn').style.display = 'none';
+  document.getElementById('linkCancelRow').style.display = 'none';
+}
+
+function finishLinkWatch(){
+  if(!linkWatchAd) return;
+  document.getElementById('watchModal').classList.remove('show');
+  resetWatchModalVisuals();
+  const ad = linkWatchAd, ymid = linkWatchYmid;
+  linkWatchAd = null; linkWatchYmid = null;
+  confirmClaim(ad, ymid);
+}
+
+function cancelLinkWatch(){
+  clearInterval(linkWatchTimer);
+  linkWatchAd = null; linkWatchYmid = null;
+  document.getElementById('watchModal').classList.remove('show');
+  resetWatchModalVisuals();
+}
+
+async function confirmClaim(ad, ymid){
   const uid = currentUser.uid;
   const cooldownId = uid + '_' + ad.id;
   try{
@@ -637,7 +953,7 @@ async function confirmClaim(ad){
           throw new Error('COOLDOWN');
         }
       }
-      const claimRef = db.collection('claims').doc();
+      const claimRef = db.collection('claims').doc(ymid);
       tx.set(claimRef, { userId: uid, adId: ad.id, amount: ad.reward, timestamp: now });
       tx.set(cooldownRef, { userId: uid, adId: ad.id, lastClaimedAt: now }, { merge:true });
     });
@@ -653,14 +969,30 @@ function selectMethod(el){
   el.classList.add('sel');
   selectedWithdrawMethod = el.dataset.method;
 }
+
+let withdrawalSubmitting = false;
 async function submitWithdrawal(){
+  if(withdrawalSubmitting) return; // guards against double-tap / double-submit
+
   const account = document.getElementById('wdAccount').value.trim();
   const amount = parseFloat(document.getElementById('wdAmount').value);
-  const available = parseFloat(document.getElementById('walletBalance').textContent.replace(/,/g,''));
+
+  // Recompute available balance fresh from the live caches instead of
+  // reading it back out of the DOM, which can be a stale render.
+  const earnedFromClaims = claimsCache.reduce((s,c)=>s+(c.amount||0),0);
+  const earnedFromReferrals = referralBonusesCache.reduce((s,r)=>s+(r.referrerAmount||0),0);
+  const reserved = withdrawalsCache
+    .filter(w=>w.status==='pending' || w.status==='approved')
+    .reduce((s,w)=>s+(w.amount||0),0);
+  const available = Math.max(0, earnedFromClaims + earnedFromReferrals - reserved);
 
   if(!account || account.length < 11){ showToast('Enter a valid account number'); return; }
   if(!amount || amount < 100){ showToast('Minimum withdrawal is ৳100'); return; }
   if(amount > available){ showToast('Amount exceeds your available balance'); return; }
+
+  const btn = document.getElementById('wdSubmitBtn');
+  withdrawalSubmitting = true;
+  if(btn){ btn.disabled = true; btn.textContent = 'Sending…'; }
 
   try{
     await db.collection('withdrawals').add({
@@ -676,7 +1008,16 @@ async function submitWithdrawal(){
     showToast('Withdrawal requested — you\'ll be paid within 24–48h');
   }catch(e){
     showToast('Could not submit request. Try again.');
+  }finally{
+    withdrawalSubmitting = false;
+    if(btn){ btn.disabled = false; btn.textContent = 'Request withdrawal'; }
   }
+  // NOTE: this still only guards against double-tapping in the SAME
+  // browser tab. Two different tabs/devices submitting at nearly the same
+  // moment can still both pass this check before either write is reflected
+  // back — a full fix needs the balance check to happen server-side
+  // (Security Rules validating against a source of truth, or a Cloud
+  // Function using a transaction), same as claims in #2/#3 above.
 }
 
 function renderTxns(){
@@ -697,15 +1038,88 @@ function renderTxns(){
     </div>`).join('');
 }
 
+/* ---------------- Notifications ----------------
+   "Read" state is tracked per-device in localStorage (fine here — this is
+   a real hosted page, not a Claude artifact sandbox where localStorage is
+   restricted) rather than in Firestore, to avoid an extra read/write per
+   user per notification for something this low-stakes. */
+function lastSeenNotifAt(){
+  return parseInt(localStorage.getItem('taBellLastSeen') || '0', 10);
+}
+function updateBellBadge(){
+  const seen = lastSeenNotifAt();
+  const unread = notificationsCache.filter(n => n.createdAt && n.createdAt.toMillis() > seen).length;
+  const badge = document.getElementById('bellBadge');
+  if(unread > 0){
+    badge.textContent = unread > 9 ? '9+' : String(unread);
+    badge.style.display = 'flex';
+  }else{
+    badge.style.display = 'none';
+  }
+}
+function renderNotifList(){
+  const el = document.getElementById('notifList');
+  if(!notificationsCache.length){ el.innerHTML = '<div class="empty">No notifications yet</div>'; return; }
+  el.innerHTML = notificationsCache.map(n => `
+    <div style="padding:12px 0;border-bottom:1px solid var(--border);">
+      <div style="font-weight:700;font-size:14px;">${escapeHtml(n.title||'')}</div>
+      <div style="font-size:13px;color:var(--muted);margin-top:3px;line-height:1.4;">${escapeHtml(n.message||'')}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:5px;">${n.createdAt ? n.createdAt.toDate().toLocaleString() : ''}</div>
+    </div>`).join('');
+}
+function openNotifications(){
+  renderNotifList();
+  document.getElementById('notifModal').classList.add('show');
+  // Opening the list marks everything currently loaded as seen.
+  localStorage.setItem('taBellLastSeen', String(Date.now()));
+  updateBellBadge();
+}
+function closeNotifications(){
+  document.getElementById('notifModal').classList.remove('show');
+}
+
+
 /* ---------------- Referral actions ---------------- */
 function copyReferral(){
   const code = document.getElementById('referCode').textContent;
-  navigator.clipboard?.writeText(code).then(()=>showToast('Code copied!'));
+  if(!code || code === '—'){ showToast('একটু অপেক্ষা করো, কোড লোড হচ্ছে…'); return; }
+
+  // navigator.clipboard is missing/blocked on some Android browsers and
+  // in-app webviews — it used to just silently do nothing there. This
+  // falls back to the older textarea+execCommand method, and if even that
+  // fails, at least tells you the code instead of staying silent.
+  function fallbackCopy(){
+    try{
+      const ta = document.createElement('textarea');
+      ta.value = code;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast(ok ? 'Code copied!' : ('কপি করা যায়নি — কোডটা লিখে নাও: ' + code));
+    }catch(e){
+      showToast('কপি করা যায়নি — কোডটা লিখে নাও: ' + code);
+    }
+  }
+
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(code).then(()=>showToast('Code copied!')).catch(fallbackCopy);
+  }else{
+    fallbackCopy();
+  }
 }
 function shareReferral(){
   const code = document.getElementById('referCode').textContent;
+  if(!code || code === '—'){ showToast('একটু অপেক্ষা করো, কোড লোড হচ্ছে…'); return; }
   const text = `Join TakaEarn and start earning — use my code ${code} when you sign up!`;
-  if(navigator.share){ navigator.share({ text }); } else { copyReferral(); }
+  if(navigator.share){
+    navigator.share({ text }).catch(()=>{ /* cancelled or unsupported — fall back */ copyReferral(); });
+  }else{
+    copyReferral();
+  }
 }
 
 /* ---------------- One-time owner/admin claim (no console work needed) ---------------- */
@@ -718,17 +1132,31 @@ async function checkAdminBootstrap(){
   }catch(e){ /* rules denied read = already locked; leave hidden */ }
 }
 
+/* Now uses a transaction instead of a plain batch write. A batch has no
+   built-in "only if this doesn't already exist" guard, so two people
+   tapping the button around the same moment could both have gotten
+   through. Inside a transaction, Firestore re-runs the transaction if the
+   lock document changed between the read and the write, so only the first
+   commit can ever succeed — the second one reads lockSnap.exists === true
+   and throws before writing anything. This is still only as strong as
+   whatever Firestore Security Rules allow, so it's worth also adding a
+   rule that denies writes to admins/_bootstrap_lock once it exists. */
 async function claimOwnerAccess(){
   const uid = currentUser.uid;
+  const lockRef = db.collection('admins').doc('_bootstrap_lock');
   try{
-    const batch = db.batch();
-    batch.set(db.collection('admins').doc(uid), { claimedAt: firebase.firestore.FieldValue.serverTimestamp() });
-    batch.set(db.collection('admins').doc('_bootstrap_lock'), { lockedBy: uid, lockedAt: firebase.firestore.FieldValue.serverTimestamp() });
-    await batch.commit();
+    await db.runTransaction(async (tx)=>{
+      const lockSnap = await tx.get(lockRef);
+      if(lockSnap.exists){
+        throw new Error('ALREADY_CLAIMED');
+      }
+      tx.set(db.collection('admins').doc(uid), { claimedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      tx.set(lockRef, { lockedBy: uid, lockedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
     showToast('তুমি এখন Admin — admin-panel.html-এ একই email/password দিয়ে লগইন করো');
     document.getElementById('claimAdminSection').style.display = 'none';
   }catch(e){
-    showToast('হয়নি — সম্ভবত আগেই কেউ claim করে ফেলেছে');
+    showToast(e.message==='ALREADY_CLAIMED' ? 'অন্য কেউ আগেই claim করে ফেলেছে' : 'হয়নি — আবার চেষ্টা করো');
   }
 }
 
